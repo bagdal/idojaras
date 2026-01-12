@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Profi Időjárás</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            50: '#eff6ff',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                        }
+                    },
+                    animation: {
+                        'fade-in': 'fadeIn 0.5s ease-in-out',
+                        'slide-up': 'slideUp 0.5s ease-out',
+                        'pulse-soft': 'pulseSoft 2s infinite'
+                    },
+                    keyframes: {
+                        fadeIn: {
+                            'from': { opacity: '0', transform: 'translateY(10px)' },
+                            'to': { opacity: '1', transform: 'translateY(0)' }
+                        },
+                        slideUp: {
+                            'from': { opacity: '0', transform: 'translateY(20px)' },
+                            'to': { opacity: '1', transform: 'translateY(0)' }
+                        },
+                        pulseSoft: {
+                            '0%, 100%': { opacity: '1' },
+                            '50%': { opacity: '0.7' }
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .weather-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        .weather-bg-night { background: linear-gradient(135deg, #2c3e50 0%, #3498db 100%); }
+        .weather-bg-cloudy { background: linear-gradient(135deg, #4da0ff 0%, #6c757d 100%); }
+        .weather-bg-rainy { background: linear-gradient(135deg, #2c3e50 0%, #4da0ff 100%); }
+        .glass-effect {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        .map-container {
+            height: 300px;
+            border-radius: 1rem;
+            overflow: hidden;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        .scroll-container {
+            scrollbar-width: thin;
+            scrollbar-color: rgba(156, 163, 175, 0.5) transparent;
+        }
+        .scroll-container::-webkit-scrollbar { height: 6px; }
+        .scroll-container::-webkit-scrollbar-track { background: transparent; }
+        .scroll-container::-webkit-scrollbar-thumb {
+            background-color: rgba(156, 163, 175, 0.5);
+            border-radius: 3px;
+        }
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid rgba(255,255,255,.3);
+            border-radius: 50%;
+            border-top-color: #fff;
+            animation: spin 1s ease-in-out infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .temp-gradient { background: linear-gradient(135deg, #ff9a9e 0%, #fad0c4 100%); }
+        .wind-gradient { background: linear-gradient(135deg, #a1c4fd 0%, #c2e9fb 100%); }
+        .humidity-gradient { background: linear-gradient(135deg, #84fab0 0%, #8fd3f4 100%); }
+        .pressure-gradient { background: linear-gradient(135deg, #d4fc79 0%, #96e6a1 100%); }
+        .card-hover { transition: all 0.3s ease; }
+        .card-hover:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+        }
+    </style>
+</head>
+<body class="bg-gray-50 dark:bg-gray-900 transition-colors duration-500 min-h-screen">
+    <div id="weather-background" class="fixed inset-0 weather-bg transition-all duration-1000 z-0"></div>
+    
+    <div class="relative z-10">
+        <div class="container mx-auto px-4 py-8 max-w-6xl">
+            <header class="flex flex-col md:flex-row justify-between items-center mb-8 gap-4 animate-slide-up">
+                <div class="flex items-center space-x-4">
+                    <div class="p-3 bg-white/20 dark:bg-gray-800/20 rounded-xl backdrop-blur-sm">
+                        <i class="fas fa-cloud-sun text-2xl text-white"></i>
+                    </div>
+                    <h1 class="text-3xl font-bold text-white drop-shadow-md">Időjárás Alkalmazás</h1>
+                </div>
+                
+                <div class="flex items-center space-x-4">
+                    <button id="theme-toggle" class="p-3 rounded-xl glass-effect text-white hover:bg-white/20 transition-all duration-300">
+                        <i class="fas fa-moon text-lg"></i>
+                    </button>
+                    
+                    <div class="relative">
+                        <button id="language-toggle" class="px-4 py-3 rounded-xl glass-effect text-white hover:bg-white/20 transition-all duration-300 flex items-center space-x-2">
+                            <span class="font-medium">HU</span>
+                            <i class="fas fa-chevron-down text-sm"></i>
+                        </button>
+                        <div id="language-dropdown" class="absolute hidden mt-2 w-full glass-effect rounded-xl shadow-lg z-10 backdrop-blur-sm">
+                            <button data-lang="hu" class="w-full text-left px-4 py-3 text-white hover:bg-white/20 rounded-t-xl transition-colors duration-200">Magyar</button>
+                            <button data-lang="sk" class="w-full text-left px-4 py-3 text-white hover:bg-white/20 rounded-b-xl transition-colors duration-200">Slovenský</button>
+                        </div>
+                    </div>
+                    
+                    <div class="flex glass-effect rounded-xl overflow-hidden">
+                        <button id="unit-c" class="px-4 py-3 text-white bg-white/30 font-medium">°C</button>
+                        <button id="unit-f" class="px-4 py-3 text-white hover:bg-white/20 transition-colors duration-200">°F</button>
+                    </div>
+                </div>
+            </header>
+
+            <div class="glass-effect rounded-2xl shadow-xl p-6 mb-6 animate-fade-in card-hover">
+                <div class="flex flex-col md:flex-row justify-between items-center">
+                    <div>
+                        <div class="flex items-center space-x-2 mb-2">
+                            <i class="fas fa-location-dot text-white/80"></i>
+                            <h2 id="location-name" class="text-2xl font-bold text-white">Betöltés...</h2>
+                        </div>
+                        <p id="current-date" class="text-white/80">-</p>
+                    </div>
+                    <div class="text-right mt-4 md:mt-0">
+                        <div class="flex items-center justify-end">
+                            <div id="current-temp" class="text-6xl font-bold text-white">-</div>
+                            <div id="current-icon" class="ml-4 text-5xl text-white">
+                                <i class="fas fa-question"></i>
+                            </div>
+                        </div>
+                        <p id="current-desc" class="text-white/80 mt-2 text-lg">-</p>
+                        <p id="feels-like" class="text-white/70 mt-1">-</p>
+                    </div>
+                </div>
+                
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mt-8">
+                    <div class="bg-white/20 rounded-xl p-4 text-center backdrop-blur-sm card-hover">
+                        <div class="wind-gradient p-3 rounded-full w-12 h-12 flex items-center justify-center mx-auto mb-2">
+                            <i class="fas fa-wind text-white"></i>
+                        </div>
+                        <p class="text-white/80 mb-1" data-hu="Szél" data-sk="Vietor">Szél</p>
+                        <p id="wind-speed" class="text-xl font-semibold text-white">-</p>
+                    </div>
+                    <div class="bg-white/20 rounded-xl p-4 text-center backdrop-blur-sm card-hover">
+                        <div class="humidity-gradient p-3 rounded-full w-12 h-12 flex items-center justify-center mx-auto mb-2">
+                            <i class="fas fa-tint text-white"></i>
+                        </div>
+                        <p class="text-white/80 mb-1" data-hu="Páratartalom" data-sk="Vlhkosť">Páratartalom</p>
+                        <p id="humidity" class="text-xl font-semibold text-white">-</p>
+                    </div>
+                    <div class="bg-white/20 rounded-xl p-4 text-center backdrop-blur-sm card-hover">
+                        <div class="pressure-gradient p-3 rounded-full w-12 h-12 flex items-center justify-center mx-auto mb-2">
+                            <i class="fas fa-tachometer-alt text-white"></i>
+                        </div>
+                        <p class="text-white/80 mb-1" data-hu="Légnyomás" data-sk="Tlak">Légnyomás</p>
+                        <p id="pressure" class="text-xl font-semibold text-white">-</p>
+                    </div>
+                    <div class="bg-white/20 rounded-xl p-4 text-center backdrop-blur-sm card-hover">
+                        <div class="temp-gradient p-3 rounded-full w-12 h-12 flex items-center justify-center mx-auto mb-2">
+                            <i class="fas fa-eye text-white"></i>
+                        </div>
+                        <p class="text-white/80 mb-1" data-hu="Láthatóság" data-sk="Viditeľnosť">Láthatóság</p>
+                        <p id="visibility" class="text-xl font-semibold text-white">-</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-effect rounded-2xl shadow-xl p-6 mb-6 animate-fade-in card-hover">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-xl font-bold text-white" data-hu="3 órás előrejelzés" data-sk="3-hodinová predpoveď">3 órás előrejelzés</h3>
+                    <i class="fas fa-clock text-white/70"></i>
+                </div>
+                <div id="hourly-forecast" class="flex overflow-x-auto scroll-container pb-2 space-x-4">
+                    <div class="text-center p-4 bg-white/20 rounded-xl min-w-[140px] backdrop-blur-sm">
+                        <div class="loading mx-auto"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-effect rounded-2xl shadow-xl p-6 mb-6 animate-fade-in card-hover">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-xl font-bold text-white" data-hu="5 napos előrejelzés" data-sk="5-dňová predpoveď">5 napos előrejelzés</h3>
+                    <i class="fas fa-calendar-alt text-white/70"></i>
+                </div>
+                <div id="daily-forecast" class="grid grid-cols-1 md:grid-cols-5 gap-4">
+                    <div class="text-center p-4 bg-white/20 rounded-xl backdrop-blur-sm">
+                        <div class="loading mx-auto"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-effect rounded-2xl shadow-xl p-6 animate-fade-in card-hover">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-xl font-bold text-white" data-hu="Helyszín" data-sk="Poloha">Helyszín</h3>
+                    <i class="fas fa-map-marker-alt text-white/70"></i>
+                </div>
+                <div id="map" class="map-container"></div>
+            </div>
+
+            <div id="error-message" class="hidden fixed bottom-4 right-4 bg-red-500 text-white p-4 rounded-xl shadow-lg max-w-sm z-50 backdrop-blur-sm border border-red-300">
+                <div class="flex items-center">
+                    <i class="fas fa-exclamation-triangle mr-3 text-lg"></i>
+                    <p id="error-text">Hiba történt az adatok betöltése során.</p>
+                </div>
+                <button id="close-error" class="absolute top-3 right-3 text-white hover:text-red-200 transition-colors">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+
+            <div id="loading-overlay" class="fixed inset-0 bg-black/50 flex items-center justify-center z-40 transition-opacity duration-300">
+                <div class="bg-white dark:bg-gray-800 rounded-2xl p-8 max-w-md w-full mx-4 text-center shadow-2xl">
+                    <div class="loading mx-auto mb-4" style="width: 40px; height: 40px;"></div>
+                    <h3 class="text-xl font-bold text-gray-800 dark:text-white mb-2">Időjárás betöltése</h3>
+                    <p class="text-gray-600 dark:text-gray-300" id="loading-text">Helymeghatározás folyamatban...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Konfiguráció - JAVÍTOTT (IP URL + ÚJ ÜZENETEK)
+        const CONFIG = {
+            API_KEY: 'b48c1166247fe7947aba22a13236ac34', // DEMO KULCS
+            DEFAULT_LOCATION: { lat: 47.4979, lon: 19.0402 }, // Budapest
+            IP_API_URL: 'https://ipapi.co/json/', // IP alapú helymeghatározáshoz
+            LANGUAGES: {
+                hu: {
+                    location: 'Hely',
+                    wind: 'Szél',
+                    humidity: 'Páratartalom',
+                    pressure: 'Légnyomás',
+                    visibility: 'Láthatóság',
+                    hourly: '3 órás előrejelzés',
+                    daily: '5 napos előrejelzés',
+                    locationTitle: 'Helyszín',
+                    error: 'Hiba történt az adatok betöltése során.',
+                    noLocation: 'GPS nem elérhető. Helymeghatározás IP alapján...',
+                    feelsLike: 'Érződik',
+                    loadingLocation: 'Helymeghatározás folyamatban...',
+                    loadingWeather: 'Időjárási adatok betöltése...'
+                },
+                sk: {
+                    location: 'Poloha',
+                    wind: 'Vietor',
+                    humidity: 'Vlhkosť',
+                    pressure: 'Tlak',
+                    visibility: 'Viditeľnosť',
+                    hourly: '3-hodinová predpoveď',
+                    daily: '5-dňová predpoveď',
+                    locationTitle: 'Poloha',
+                    error: 'Chyba pri načítavaní údajov.',
+                    noLocation: 'GPS nedostupné. Určovanie polohy podľa IP...',
+                    feelsLike: 'Pocitovo',
+                    loadingLocation: 'Vyhľadávanie polohy...',
+                    loadingWeather: 'Načítavanie údajov o počasí...'
+                }
+            }
+        };
+
+        // Alkalmazás állapot
+        const state = {
+            darkMode: localStorage.getItem('darkMode') === 'true',
+            language: localStorage.getItem('language') || 'hu',
+            unit: localStorage.getItem('unit') || 'c',
+            currentLocation: CONFIG.DEFAULT_LOCATION,
+            map: null,
+            marker: null,
+            currentCondition: 'clear'
+        };
+
+        // DOM elemek
+        const elements = {
+            themeToggle: document.getElementById('theme-toggle'),
+            languageToggle: document.getElementById('language-toggle'),
+            languageDropdown: document.getElementById('language-dropdown'),
+            unitC: document.getElementById('unit-c'),
+            unitF: document.getElementById('unit-f'),
+            locationName: document.getElementById('location-name'),
+            currentDate: document.getElementById('current-date'),
+            currentTemp: document.getElementById('current-temp'),
+            currentIcon: document.getElementById('current-icon'),
+            currentDesc: document.getElementById('current-desc'),
+            feelsLike: document.getElementById('feels-like'),
+            windSpeed: document.getElementById('wind-speed'),
+            humidity: document.getElementById('humidity'),
+            pressure: document.getElementById('pressure'),
+            visibility: document.getElementById('visibility'),
+            hourlyForecast: document.getElementById('hourly-forecast'),
+            dailyForecast: document.getElementById('daily-forecast'),
+            map: document.getElementById('map'),
+            errorMessage: document.getElementById('error-message'),
+            errorText: document.getElementById('error-text'),
+            closeError: document.getElementById('close-error'),
+            loadingOverlay: document.getElementById('loading-overlay'),
+            loadingText: document.getElementById('loading-text'),
+            weatherBackground: document.getElementById('weather-background')
+        };
+
+        // Inicializálás
+        function init() {
+            updateTheme();
+            updateLanguage();
+            updateUnitButtons();
+            setupEventListeners();
+            getLocation(); // Ez indítja a javított helymeghatározást
+            initMap();
+        }
+
+        // Téma frissítése
+        function updateTheme() {
+            if (state.darkMode) {
+                document.documentElement.classList.add('dark');
+                elements.themeToggle.innerHTML = '<i class="fas fa-sun text-lg"></i>';
+            } else {
+                document.documentElement.classList.remove('dark');
+                elements.themeToggle.innerHTML = '<i class="fas fa-moon text-lg"></i>';
+            }
+        }
+
+        // Egység gombok frissítése
+        function updateUnitButtons() {
+            if (state.unit === 'c') {
+                elements.unitC.classList.add('bg-white/30');
+                elements.unitF.classList.remove('bg-white/30');
+            } else {
+                elements.unitF.classList.add('bg-white/30');
+                elements.unitC.classList.remove('bg-white/30');
+            }
+        }
+
+        // Eseménykezelők beállítása
+        function setupEventListeners() {
+            elements.themeToggle.addEventListener('click', toggleTheme);
+            elements.languageToggle.addEventListener('click', () => {
+                elements.languageDropdown.classList.toggle('hidden');
+            });
+            document.querySelectorAll('#language-dropdown button').forEach(button => {
+                button.addEventListener('click', (e) => {
+                    state.language = e.target.dataset.lang;
+                    localStorage.setItem('language', state.language);
+                    updateLanguage();
+                    elements.languageDropdown.classList.add('hidden');
+                    if (state.currentLocation) {
+                        fetchWeatherData(state.currentLocation.lat, state.currentLocation.lon);
+                    }
+                });
+            });
+            elements.unitC.addEventListener('click', () => setUnit('c'));
+            elements.unitF.addEventListener('click', () => setUnit('f'));
+            elements.closeError.addEventListener('click', () => {
+                elements.errorMessage.classList.add('hidden');
+            });
+            document.addEventListener('click', (e) => {
+                if (!elements.languageToggle.contains(e.target) && !elements.languageDropdown.contains(e.target)) {
+                    elements.languageDropdown.classList.add('hidden');
+                }
+            });
+        }
+
+        // Téma váltás
+        function toggleTheme() {
+            state.darkMode = !state.darkMode;
+            localStorage.setItem('darkMode', state.darkMode);
+            updateTheme();
+        }
+
+        // Nyelv frissítése
+        function updateLanguage() {
+            elements.languageToggle.querySelector('span').textContent = state.language.toUpperCase();
+            document.querySelectorAll('[data-hu]').forEach(element => {
+                element.textContent = element.getAttribute(`data-${state.language}`);
+            });
+        }
+
+        // Egység beállítása
+        function setUnit(unit) {
+            state.unit = unit;
+            localStorage.setItem('unit', unit);
+            updateUnitButtons();
+            if (state.currentLocation) {
+                fetchWeatherData(state.currentLocation.lat, state.currentLocation.lon);
+            }
+        }
+
+        /* --- JAVÍTOTT HELYMEGHATÁROZÁS KEZDETE --- */
+        
+        // Helymeghatározás (GPS vagy IP)
+        function getLocation() {
+            showLoading(CONFIG.LANGUAGES[state.language].loadingLocation);
+            
+            // 1. Próbáljuk meg a GPS-t (rövid határidővel mobilon)
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                    position => {
+                        // SIKERES GPS
+                        state.currentLocation = {
+                            lat: position.coords.latitude,
+                            lon: position.coords.longitude
+                        };
+                        loadWeatherForLocation();
+                    },
+                    error => {
+                        // SIKERTELEN GPS -> Váltás IP alapúra
+                        console.warn('GPS hiba vagy tiltva, váltás IP alapúra...', error);
+                        getIpLocation();
+                    },
+                    { 
+                        timeout: 5000, // 5 másodperc után feladja a GPS-t és IP-t használ
+                        enableHighAccuracy: false,
+                        maximumAge: 600000 
+                    }
+                );
+            } else {
+                // Ha a böngésző egyáltalán nem tud GPS-t
+                getIpLocation();
+            }
+        }
+
+        // IP Alapú helymeghatározás (Tartalék)
+        async function getIpLocation() {
+            try {
+                showError(CONFIG.LANGUAGES[state.language].noLocation); // Üzenet a felhasználónak
+                
+                const response = await fetch(CONFIG.IP_API_URL);
+                const data = await response.json();
+                
+                if (data.latitude && data.longitude) {
+                    state.currentLocation = {
+                        lat: data.latitude,
+                        lon: data.longitude
+                    };
+                    loadWeatherForLocation();
+                } else {
+                    throw new Error("Nem sikerült az IP alapú helymeghatározás");
+                }
+            } catch (error) {
+                console.error('Minden helymeghatározás sikertelen:', error);
+                // Végső eset: Budapest alapértelmezett
+                state.currentLocation = CONFIG.DEFAULT_LOCATION;
+                loadWeatherForLocation();
+            }
+        }
+
+        // Segédfüggvény a betöltéshez
+        function loadWeatherForLocation() {
+            showLoading(CONFIG.LANGUAGES[state.language].loadingWeather);
+            fetchWeatherData(state.currentLocation.lat, state.currentLocation.lon);
+            updateMap(state.currentLocation.lat, state.currentLocation.lon);
+        }
+
+        /* --- JAVÍTOTT HELYMEGHATÁROZÁS VÉGE --- */
+
+        // Időjárási adatok lekérése
+        async function fetchWeatherData(lat, lon) {
+            try {
+                const response = await fetch(
+                    `https://api.openweathermap.org/data/2.5/forecast?lat=${lat}&lon=${lon}&appid=${CONFIG.API_KEY}&units=metric&lang=${state.language === 'hu' ? 'hu' : 'sk'}`
+                );
+                
+                if (!response.ok) throw new Error(`API hívás sikertelen: ${response.status}`);
+                
+                const data = await response.json();
+                const locationName = await getLocationName(lat, lon);
+                
+                displayWeatherData(processWeatherData(data, locationName));
+                hideLoading();
+            } catch (error) {
+                console.error('Hiba:', error);
+                showError(CONFIG.LANGUAGES[state.language].error);
+                hideLoading();
+                const mockData = generateMockWeatherData(lat, lon);
+                displayWeatherData(mockData);
+            }
+        }
+
+        // Helynév lekérése
+        async function getLocationName(lat, lon) {
+            try {
+                const response = await fetch(
+                    `https://api.openweathermap.org/geo/1.0/reverse?lat=${lat}&lon=${lon}&limit=1&appid=${CONFIG.API_KEY}`
+                );
+                if (response.ok) {
+                    const data = await response.json();
+                    if (data && data.length > 0) return `${data[0].name}, ${data[0].country}`;
+                }
+            } catch (error) { console.error(error); }
+            
+            return state.language === 'hu' 
+                ? `Helyszín (${lat.toFixed(2)}, ${lon.toFixed(2)})` 
+                : `Poloha (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+        }
+
+        // API adatok feldolgozása
+        function processWeatherData(apiData, locationName) {
+            const current = apiData.list[0];
+            const currentCondition = current.weather[0].main.toLowerCase();
+            state.currentCondition = currentCondition;
+            updateBackground(currentCondition);
+            
+            const hourly = [];
+            for (let i = 0; i < 8 && i < apiData.list.length; i++) {
+                const hour = apiData.list[i];
+                hourly.push({
+                    time: new Date(hour.dt * 1000),
+                    temp: hour.main.temp,
+                    condition: hour.weather[0].main.toLowerCase(),
+                    icon: getWeatherIcon(hour.weather[0].icon),
+                    description: hour.weather[0].description
+                });
+            }
+            
+            const daily = [];
+            const seenDays = new Set();
+            for (let i = 0; i < apiData.list.length; i++) {
+                const item = apiData.list[i];
+                const date = new Date(item.dt * 1000);
+                const dayKey = date.toDateString();
+                if (!seenDays.has(dayKey) && date.getHours() >= 11 && date.getHours() <= 13) {
+                    seenDays.add(dayKey);
+                    daily.push({
+                        date: date,
+                        day: date.toLocaleDateString(state.language === 'hu' ? 'hu-HU' : 'sk-SK', { weekday: 'short' }),
+                        temp_max: item.main.temp_max,
+                        temp_min: item.main.temp_min,
+                        condition: item.weather[0].main.toLowerCase(),
+                        icon: getWeatherIcon(item.weather[0].icon),
+                        description: item.weather[0].description
+                    });
+                    if (daily.length >= 5) break;
+                }
+            }
+            
+            return {
+                location: { name: locationName, lat: apiData.city.coord.lat, lon: apiData.city.coord.lon },
+                current: {
+                    temp: current.main.temp,
+                    feels_like: current.main.feels_like,
+                    condition: currentCondition,
+                    description: current.weather[0].description,
+                    icon: getWeatherIcon(current.weather[0].icon),
+                    wind_speed: current.wind.speed,
+                    humidity: current.main.humidity,
+                    pressure: current.main.pressure,
+                    visibility: current.visibility / 1000
+                },
+                hourly: hourly,
+                daily: daily
+            };
+        }
+
+        // Mock adatok (fallback)
+        function generateMockWeatherData(lat, lon) {
+            const now = new Date();
+            const locationName = lat === CONFIG.DEFAULT_LOCATION.lat && lon === CONFIG.DEFAULT_LOCATION.lon 
+                ? (state.language === 'hu' ? 'Budapest, Magyarország' : 'Budapešť, Maďarsko')
+                : (state.language === 'hu' ? `Helyszín (${lat.toFixed(2)}, ${lon.toFixed(2)})` : `Poloha (${lat.toFixed(2)}, ${lon.toFixed(2)})`);
+            
+            const conditions = ['clear', 'clouds', 'rain', 'snow', 'thunderstorm', 'fog'];
+            const currentCondition = conditions[Math.floor(Math.random() * conditions.length)];
+            state.currentCondition = currentCondition;
+            updateBackground(currentCondition);
+            
+            const data = {
+                location: { name: locationName, lat: lat, lon: lon },
+                current: {
+                    temp: Math.round(15 + Math.random() * 20),
+                    feels_like: Math.round(15 + Math.random() * 20),
+                    condition: currentCondition,
+                    description: getConditionDescription(currentCondition, state.language),
+                    icon: getWeatherIconFromCondition(currentCondition),
+                    wind_speed: (Math.random() * 10).toFixed(1),
+                    humidity: Math.round(40 + Math.random() * 50),
+                    pressure: Math.round(1000 + Math.random() * 50),
+                    visibility: Math.round(5 + Math.random() * 15)
+                },
+                hourly: [],
+                daily: []
+            };
+            
+            for (let i = 0; i < 8; i++) {
+                const hour = new Date(now.getTime() + i * 3 * 60 * 60 * 1000);
+                const condition = conditions[Math.floor(Math.random() * conditions.length)];
+                data.hourly.push({
+                    time: hour,
+                    temp: Math.round(10 + Math.random() * 25),
+                    condition: condition,
+                    icon: getWeatherIconFromCondition(condition),
+                    description: getConditionDescription(condition, state.language)
+                });
+            }
+            
+            for (let i = 0; i < 5; i++) {
+                const day = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
+                const condition = conditions[Math.floor(Math.random() * conditions.length)];
+                data.daily.push({
+                    date: day,
+                    day: day.toLocaleDateString(state.language === 'hu' ? 'hu-HU' : 'sk-SK', { weekday: 'short' }),
+                    temp_max: Math.round(15 + Math.random() * 20),
+                    temp_min: Math.round(5 + Math.random() * 10),
+                    condition: condition,
+                    icon: getWeatherIconFromCondition(condition),
+                    description: getConditionDescription(condition, state.language)
+                });
+            }
+            return data;
+        }
+
+        function getWeatherIcon(iconCode) {
+            const iconMap = {
+                '01d': 'fa-sun', '01n': 'fa-moon', '02d': 'fa-cloud-sun', '02n': 'fa-cloud-moon',
+                '03d': 'fa-cloud', '03n': 'fa-cloud', '04d': 'fa-cloud', '04n': 'fa-cloud',
+                '09d': 'fa-cloud-rain', '09n': 'fa-cloud-rain', '10d': 'fa-cloud-sun-rain',
+                '10n': 'fa-cloud-moon-rain', '11d': 'fa-bolt', '11n': 'fa-bolt',
+                '13d': 'fa-snowflake', '13n': 'fa-snowflake', '50d': 'fa-smog', '50n': 'fa-smog'
+            };
+            return iconMap[iconCode] || 'fa-cloud';
+        }
+
+        function getWeatherIconFromCondition(condition) {
+            const icons = { clear: 'fa-sun', clouds: 'fa-cloud', rain: 'fa-cloud-rain', snow: 'fa-snowflake', thunderstorm: 'fa-bolt', fog: 'fa-smog' };
+            return icons[condition] || 'fa-cloud';
+        }
+
+        function getConditionDescription(condition, lang) {
+            const descriptions = {
+                hu: { clear: 'Napos', clouds: 'Felhős', rain: 'Eső', snow: 'Hó', thunderstorm: 'Zivatar', fog: 'Köd' },
+                sk: { clear: 'Jasno', clouds: 'Oblačno', rain: 'Dážď', snow: 'Sneh', thunderstorm: 'Búrka', fog: 'Hmla' }
+            };
+            return descriptions[lang][condition] || descriptions[lang]['clouds'];
+        }
+
+        function displayWeatherData(data) {
+            elements.locationName.textContent = data.location.name;
+            elements.currentDate.textContent = new Date().toLocaleDateString(
+                state.language === 'hu' ? 'hu-HU' : 'sk-SK', 
+                { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }
+            );
+            
+            const temp = state.unit === 'c' ? data.current.temp : celsiusToFahrenheit(data.current.temp);
+            const feelsLike = state.unit === 'c' ? data.current.feels_like : celsiusToFahrenheit(data.current.feels_like);
+            
+            elements.currentTemp.textContent = `${Math.round(temp)}°${state.unit.toUpperCase()}`;
+            elements.currentIcon.innerHTML = `<i class="fas ${data.current.icon}"></i>`;
+            elements.currentDesc.textContent = data.current.description.charAt(0).toUpperCase() + data.current.description.slice(1);
+            elements.feelsLike.textContent = `${CONFIG.LANGUAGES[state.language].feelsLike}: ${Math.round(feelsLike)}°${state.unit.toUpperCase()}`;
+            
+            elements.windSpeed.textContent = `${data.current.wind_speed} km/h`;
+            elements.humidity.textContent = `${data.current.humidity}%`;
+            elements.pressure.textContent = `${data.current.pressure} hPa`;
+            elements.visibility.textContent = `${data.current.visibility} km`;
+            
+            elements.hourlyForecast.innerHTML = '';
+            data.hourly.forEach(hour => {
+                const hourTemp = state.unit === 'c' ? hour.temp : celsiusToFahrenheit(hour.temp);
+                const hourElement = document.createElement('div');
+                hourElement.className = 'text-center p-4 bg-white/20 rounded-xl min-w-[140px] backdrop-blur-sm card-hover animate-fade-in';
+                hourElement.innerHTML = `
+                    <p class="text-white/80">${hour.time.getHours()}:00</p>
+                    <div class="my-3 text-3xl text-white"><i class="fas ${hour.icon}"></i></div>
+                    <p class="font-semibold text-white text-xl">${Math.round(hourTemp)}°${state.unit.toUpperCase()}</p>
+                    <p class="text-sm text-white/70 mt-1">${hour.description}</p>
+                `;
+                elements.hourlyForecast.appendChild(hourElement);
+            });
+            
+            elements.dailyForecast.innerHTML = '';
+            data.daily.forEach(day => {
+                const dayMaxTemp = state.unit === 'c' ? day.temp_max : celsiusToFahrenheit(day.temp_max);
+                const dayMinTemp = state.unit === 'c' ? day.temp_min : celsiusToFahrenheit(day.temp_min);
+                const dayElement = document.createElement('div');
+                dayElement.className = 'text-center p-4 bg-white/20 rounded-xl backdrop-blur-sm card-hover animate-fade-in';
+                dayElement.innerHTML = `
+                    <p class="font-semibold text-white text-lg mb-2">${day.day}</p>
+                    <div class="my-3 text-3xl text-white"><i class="fas ${day.icon}"></i></div>
+                    <p class="text-white/70 mb-3">${day.description}</p>
+                    <div class="flex justify-center space-x-3">
+                        <span class="font-bold text-white">${Math.round(dayMaxTemp)}°</span>
+                        <span class="text-white/60">${Math.round(dayMinTemp)}°</span>
+                    </div>
+                `;
+                elements.dailyForecast.appendChild(dayElement);
+            });
+            updateMap(data.location.lat, data.location.lon);
+        }
+
+        function celsiusToFahrenheit(celsius) { return (celsius * 9/5) + 32; }
+
+        function updateBackground(condition) {
+            const backgroundClasses = ['weather-bg', 'weather-bg-night', 'weather-bg-cloudy', 'weather-bg-rainy'];
+            elements.weatherBackground.classList.remove(...backgroundClasses);
+            const currentHour = new Date().getHours();
+            const isDay = currentHour > 6 && currentHour < 20;
+            switch(condition) {
+                case 'clear': elements.weatherBackground.classList.add(isDay ? 'weather-bg' : 'weather-bg-night'); break;
+                case 'clouds': elements.weatherBackground.classList.add('weather-bg-cloudy'); break;
+                case 'rain': case 'thunderstorm': elements.weatherBackground.classList.add('weather-bg-rainy'); break;
+                default: elements.weatherBackground.classList.add(isDay ? 'weather-bg' : 'weather-bg-night');
+            }
+        }
+
+        function initMap() {
+            state.map = L.map('map').setView([CONFIG.DEFAULT_LOCATION.lat, CONFIG.DEFAULT_LOCATION.lon], 10);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+                maxZoom: 18
+            }).addTo(state.map);
+            state.marker = L.marker([CONFIG.DEFAULT_LOCATION.lat, CONFIG.DEFAULT_LOCATION.lon])
+                .addTo(state.map)
+                .bindPopup(state.language === 'hu' ? 'Alapértelmezett hely: Budapest' : 'Predvolená poloha: Budapešť')
+                .openPopup();
+        }
+
+        function updateMap(lat, lon) {
+            if (state.map && state.marker) {
+                state.map.setView([lat, lon], 10);
+                state.marker.setLatLng([lat, lon]);
+                const popupText = state.language === 'hu' ? `Jelenlegi időjárás helye` : `Aktuálna poloha pre počasie`;
+                state.marker.bindPopup(popupText).openPopup();
+            }
+        }
+
+        function showLoading(message) {
+            elements.loadingText.textContent = message;
+            elements.loadingOverlay.classList.remove('hidden');
+        }
+
+        function hideLoading() {
+            elements.loadingOverlay.classList.add('hidden');
+        }
+
+        function showError(message) {
+            elements.errorText.textContent = message;
+            elements.errorMessage.classList.remove('hidden');
+            setTimeout(() => { elements.errorMessage.classList.add('hidden'); }, 5000);
+        }
+
+        document.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>
